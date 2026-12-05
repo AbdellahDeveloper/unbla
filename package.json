@@ -1,0 +1,37 @@
+{
+  "name": "unbla",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "unbla": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": "^22.23.4 || >=24.0.0"
+  },
+  "description": "UNBLA — Open-source static de-hardening, detection & recovery toolkit reversing BLA (Blind LLM Agents) shields across JS/TS, HTML, Electron ASAR & V1 Fuses, WASM, Python (.py/.pyc), Native Binaries (PE/ELF/Mach-O/Bun), SQLite, GGUF/Safetensors & Android APK/DEX.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "test": "npm run build && node tests/run-all.mjs && node tests/apply-and-run-extended.mjs"
+  },
+  "dependencies": {
+    "@babel/generator": "^8.0.0",
+    "@babel/parser": "^8.0.0",
+    "@babel/traverse": "^8.0.0",
+    "@babel/types": "^8.0.0",
+    "asar": "^3.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,6 @@
+.version 7.5
+.target sm_80
+.visible .entry dot_step(.param .u64 p)
+{
+  ret;
+}

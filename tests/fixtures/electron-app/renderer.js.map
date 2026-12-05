@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "file": "renderer.js",
+  "sourceRoot": "src/",
+  "sources": ["renderer.ts"],
+  "sourcesContent": [
+    "export function formatStatusBadge(name: string, active: boolean): string {\n  const mode = active ? \"enabled\" : \"paused\";\n  return `[badge:${name}:${mode}]`;\n}\n"
+  ],
+  "names": ["formatStatusBadge", "name", "active", "mode"],
+  "mappings": "AAAA,OAAM,SAAU,kBAAkB,CAAC,IAAY,EAAE,MAAe;AAC9D,QAAM,IAAI,GAAG,MAAM,GAAG,SAAS,GAAG,QAAQ,CAAC;AAC3C,SAAO,SAAS,IAAI,IAAI,IAAI,GAAG,CAAC;AAClC"
+}

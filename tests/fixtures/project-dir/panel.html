@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<head><title>Acme Panel</title></head>
+<body>
+<script type="module">
+export function __vaultPanelDerive_licenseCheck(seat) {
+  return (seat * 13 + 7) & 255;
+}
+window.__panelOut = __vaultPanelDerive_licenseCheck(9);
+</script>
+</body>
+</html>
