@@ -1,6 +1,6 @@
 {
   "name": "unbla",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "UNBLA — Open-source static de-hardening, detection & recovery toolkit reversing BLA (Blind LLM Agents) shields across JS/TS, HTML, Electron ASAR & V1 Fuses, WASM, Python (.py/.pyc), Native Binaries (PE/ELF/Mach-O/Bun), SQLite, GGUF/Safetensors & Android APK/DEX.",
   "license": "MIT",
