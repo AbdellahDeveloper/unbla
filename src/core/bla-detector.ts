@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import * as t from "@babel/types";
 import type {
   BlaDetectionReport,
+  BlaIntensityConfidence,
+  BlaIntensityEstimate,
   DetectOptions,
   FindingStrength,
   HardeningFinding,
@@ -72,6 +74,30 @@ function truncateDetail(str: string, maxLen = 80): string {
   return `${str.slice(0, maxLen - 3)}...`;
 }
 
+type ActiveBlaIntensity = "stealth" | "balanced" | "maximum" | "bankrupt";
+
+const ACTIVE_INTENSITIES: readonly ActiveBlaIntensity[] = [
+  "bankrupt",
+  "maximum",
+  "balanced",
+  "stealth",
+];
+
+interface IntensitySignal {
+  readonly level: ActiveBlaIntensity;
+  readonly weight: number;
+  readonly exact: boolean;
+  readonly reason: string;
+}
+
+function parseBlaIntensityName(value: unknown): ActiveBlaIntensity | null {
+  if (typeof value !== "string") return null;
+  const lower = value.trim().toLowerCase();
+  return (ACTIVE_INTENSITIES as readonly string[]).includes(lower)
+    ? (lower as ActiveBlaIntensity)
+    : null;
+}
+
 interface InternalFinding {
   readonly id: string;
   readonly category: string;
@@ -84,12 +110,141 @@ interface InternalFinding {
 
 class FindingCollector {
   private readonly map = new Map<string, InternalFinding>();
+  private readonly intensitySignals: IntensitySignal[] = [];
   readonly companions = new Set<string>();
   readonly affectedFiles = new Set<string>();
 
   addCompanion(relPath: string): void {
     this.companions.add(relPath);
     this.affectedFiles.add(relPath);
+  }
+
+  addIntensityVote(
+    level: ActiveBlaIntensity,
+    weight: number,
+    reason: string,
+    exact = false
+  ): void {
+    this.intensitySignals.push({ level, weight, exact, reason });
+  }
+
+  addIntensityRangeVote(
+    levels: readonly ActiveBlaIntensity[],
+    weight: number,
+    reason: string
+  ): void {
+    for (const level of levels) {
+      this.intensitySignals.push({ level, weight, exact: false, reason });
+    }
+  }
+
+  inspectManifestJson(text: string, sourceRef: string): void {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const direct = parseBlaIntensityName(parsed.intensity);
+      if (direct) {
+        this.addIntensityVote(direct, 100, `${sourceRef} declares intensity="${direct}"`, true);
+      }
+    } catch {
+      // ignore invalid manifest JSON
+    }
+  }
+
+  estimateIntensity(detected: boolean): BlaIntensityEstimate {
+    if (!detected) {
+      return { level: "none", confidence: "none", basis: [] };
+    }
+
+    const exactSignals = this.intensitySignals.filter((s) => s.exact);
+    if (exactSignals.length > 0) {
+      const exactScores: Record<ActiveBlaIntensity, number> = {
+        stealth: 0,
+        balanced: 0,
+        maximum: 0,
+        bankrupt: 0,
+      };
+      for (const sig of exactSignals) {
+        exactScores[sig.level] += sig.weight;
+      }
+      const winner = ACTIVE_INTENSITIES.reduce((best, cur) =>
+        exactScores[cur] > exactScores[best] ? cur : best
+      );
+      const reasons = [
+        ...new Set([
+          ...exactSignals.filter((s) => s.level === winner).map((s) => s.reason),
+          ...this.intensitySignals
+            .filter((s) => !s.exact && s.level === winner)
+            .map((s) => s.reason),
+        ]),
+      ].slice(0, 4);
+      return { level: winner, confidence: "exact", basis: reasons };
+    }
+
+    if (this.intensitySignals.length === 0) {
+      return {
+        level: "unknown",
+        confidence: "low",
+        basis: ["Detected BLA hardening without tier-discriminating metrics"],
+      };
+    }
+
+    const scores: Record<ActiveBlaIntensity, number> = {
+      stealth: 0,
+      balanced: 0,
+      maximum: 0,
+      bankrupt: 0,
+    };
+    for (const sig of this.intensitySignals) {
+      scores[sig.level] += sig.weight;
+    }
+
+    const ranked = [...ACTIVE_INTENSITIES].sort((a, b) => scores[b] - scores[a]);
+    const top = ranked[0]!;
+    const runnerUp = ranked[1]!;
+    const topScore = scores[top];
+    const secondScore = scores[runnerUp];
+    const margin = topScore - secondScore;
+
+    if (topScore === 0) {
+      return { level: "unknown", confidence: "low", basis: [] };
+    }
+
+    if (margin === 0) {
+      const tied = ranked.filter((lvl) => scores[lvl] === topScore);
+      const tiedReasons = [
+        ...new Set(
+          this.intensitySignals
+            .filter((s) => tied.includes(s.level))
+            .map((s) => s.reason)
+        ),
+      ].slice(0, 3);
+      return {
+        level: "unknown",
+        confidence: "low",
+        basis: [
+          `Ambiguous between ${tied.join(" / ")} (standalone file signatures match multiple tiers)`,
+          ...tiedReasons,
+        ].slice(0, 4),
+      };
+    }
+
+    const confidence: BlaIntensityConfidence =
+      margin >= 25 || (topScore >= 40 && margin >= 12)
+        ? "high"
+        : margin >= 8
+          ? "medium"
+          : "low";
+
+    const basis = [
+      ...new Set(
+        this.intensitySignals
+          .filter((s) => s.level === top)
+          .sort((a, b) => b.weight - a.weight)
+          .map((s) => s.reason)
+      ),
+    ].slice(0, 4);
+
+    return { level: top, confidence, basis };
   }
 
   add(entry: HardeningFindingInput, fileRef: string | null = null): void {
@@ -387,7 +542,50 @@ function inspectJsCode(source: string, filename: string, collector: FindingColle
   let definePropNames = 0;
   let opaqueIfs = 0;
   let decoyHoneypots = 0;
+  let shadowHeapSlotCount = 0;
+  let enclaveManifestCount = 0;
   const scrambledIdents = new Set<string>();
+
+  const unwrapFreezeArray = (node: t.Expression | null | undefined): t.ArrayExpression | null => {
+    if (!node) return null;
+    if (node.type === "ArrayExpression") return node;
+    if (
+      node.type === "CallExpression" &&
+      node.callee.type === "MemberExpression" &&
+      node.callee.object.type === "Identifier" &&
+      node.callee.object.name === "Object" &&
+      node.callee.property.type === "Identifier" &&
+      node.callee.property.name === "freeze" &&
+      node.arguments[0]?.type === "ArrayExpression"
+    ) {
+      return node.arguments[0];
+    }
+    return null;
+  };
+
+  const countShadowHeapSlotsInInit = (init: t.Expression | null | undefined): number => {
+    if (!init || init.type !== "ObjectExpression") return 0;
+    for (const prop of init.properties) {
+      if (prop.type !== "ObjectProperty" || prop.value.type !== "ArrayExpression") continue;
+      const elems = prop.value.elements;
+      if (
+        elems.length > 0 &&
+        elems.some(
+          (el) =>
+            el?.type === "ObjectExpression" &&
+            el.properties.some(
+              (inner) =>
+                inner.type === "ObjectProperty" &&
+                inner.key.type === "Identifier" &&
+                inner.key.name === "slotId"
+            )
+        )
+      ) {
+        return elems.length;
+      }
+    }
+    return 0;
+  };
 
   traverse(ast, {
     Identifier(p) {
@@ -401,6 +599,15 @@ function inspectJsCode(source: string, filename: string, collector: FindingColle
     VariableDeclarator(p) {
       if (p.node.id.type === "Identifier" && p.node.init) {
         const name = p.node.id.name;
+        const detectedSlots =
+          p.node.init.type === "ObjectExpression" ? countShadowHeapSlotsInInit(p.node.init) : 0;
+        if (detectedSlots > 0) {
+          shadowHeapSlotCount = Math.max(shadowHeapSlotCount, detectedSlots);
+        }
+        if (name.startsWith("_enclaveManifests")) {
+          const arr = unwrapFreezeArray(p.node.init);
+          if (arr) enclaveManifestCount = Math.max(enclaveManifestCount, arr.elements.length);
+        }
         const initCode = generate(p.node.init).code;
         if (
           name.startsWith("_frameSeed") ||
@@ -545,6 +752,43 @@ function inspectJsCode(source: string, filename: string, collector: FindingColle
       fileRef
     );
   }
+
+  // Intensity signals from JS AST structure
+  if (shadowHeapSlotCount > 0) {
+    if (shadowHeapSlotCount >= 55) {
+      collector.addIntensityVote("bankrupt", 32, `JS shadowHeap has ${shadowHeapSlotCount} slots (bankrupt=64)`);
+    } else if (shadowHeapSlotCount >= 39) {
+      collector.addIntensityVote("maximum", 28, `JS shadowHeap has ${shadowHeapSlotCount} slots (maximum=48)`);
+    } else if (shadowHeapSlotCount >= 21) {
+      collector.addIntensityVote("balanced", 28, `JS shadowHeap has ${shadowHeapSlotCount} slots (balanced=32)`);
+    } else {
+      collector.addIntensityVote("stealth", 28, `JS shadowHeap has ${shadowHeapSlotCount} slots (stealth=16)`);
+    }
+  }
+  if (enclaveManifestCount > 0) {
+    if (enclaveManifestCount >= 13) {
+      collector.addIntensityVote("bankrupt", 20, `JS chaff manifest has ${enclaveManifestCount} entries (bankrupt=16)`);
+    } else if (enclaveManifestCount >= 8) {
+      collector.addIntensityVote("maximum", 18, `JS chaff manifest has ${enclaveManifestCount} entries (maximum=10)`);
+    } else if (enclaveManifestCount >= 5) {
+      collector.addIntensityVote("balanced", 18, `JS chaff manifest has ${enclaveManifestCount} entries (balanced=6)`);
+    } else {
+      collector.addIntensityVote("stealth", 18, `JS chaff manifest has ${enclaveManifestCount} entries (stealth=3)`);
+    }
+  }
+  if (encodedStringIifes > 0 || stage2DecoderFns > 0 || mbaTernaries > 0) {
+    collector.addIntensityRangeVote(
+      ["maximum", "bankrupt"],
+      12,
+      "JS enables Stage-2 string encoding / MBA arithmetic (maximum+)"
+    );
+  } else if (harnessParts.length > 0) {
+    collector.addIntensityRangeVote(
+      ["stealth", "balanced"],
+      10,
+      "JS omits Stage-2 string encoding / MBA arithmetic (stealth/balanced)"
+    );
+  }
 }
 
 function inspectHtmlBundle(htmlText: string, collector: FindingCollector, fileRef: string): void {
@@ -565,7 +809,9 @@ function inspectWasmBuffer(buf: Buffer, collector: FindingCollector, fileRef: st
   if (buf.length < 8 || buf.readUInt32LE(0) !== 0x6d736100) return;
 
   const customSections: string[] = [];
+  let customSectionTotalBytes = 0;
   let enclaveExportFlood = 0;
+  let maxDecoyExportNameLen = 0;
   let opsExports = 0;
 
   let pos = 8;
@@ -579,6 +825,7 @@ function inspectWasmBuffer(buf: Buffer, collector: FindingCollector, fileRef: st
       const secPayload = buf.subarray(nameRes.next, secEnd);
       if (isBlaWasmCustomSection(nameRes.value, secPayload)) {
         customSections.push(nameRes.value);
+        customSectionTotalBytes += secEnd - pos;
       }
     } else if (id === 7) {
       const cnt = readUleb(buf, pos);
@@ -589,6 +836,7 @@ function inspectWasmBuffer(buf: Buffer, collector: FindingCollector, fileRef: st
         c = readUleb(buf, c).next;
         if (/^(?:enclave_export_|canary_export_0_|diag_[A-Za-z]+Error)/.test(expName.value)) {
           enclaveExportFlood += 1;
+          if (expName.value.length > maxDecoyExportNameLen) maxDecoyExportNameLen = expName.value.length;
         } else if (/^ops_[0-9a-f]{4}_/.test(expName.value)) {
           opsExports += 1;
         }
@@ -632,6 +880,32 @@ function inspectWasmBuffer(buf: Buffer, collector: FindingCollector, fileRef: st
         count: opsExports,
       },
       fileRef
+    );
+  }
+
+  if (enclaveExportFlood >= 50 || maxDecoyExportNameLen >= 4096 || customSectionTotalBytes >= 512 * 1024) {
+    collector.addIntensityVote(
+      "bankrupt",
+      42,
+      `WASM interface exhaustion (${enclaveExportFlood} decoy export(s), max name ${maxDecoyExportNameLen}B)`
+    );
+  } else if (enclaveExportFlood >= 6 || (opsExports > 0 && enclaveExportFlood >= 4)) {
+    collector.addIntensityVote(
+      "maximum",
+      28,
+      `WASM maximum export flood (${enclaveExportFlood} decoy export(s)) / ops_* renaming`
+    );
+  } else if (enclaveExportFlood >= 1) {
+    collector.addIntensityVote(
+      "balanced",
+      22,
+      `WASM low-volume decoy exports (${enclaveExportFlood})`
+    );
+  } else if (customSections.length > 0 && opsExports === 0) {
+    collector.addIntensityVote(
+      "stealth",
+      20,
+      "WASM custom decoy sections without export flood"
     );
   }
 
@@ -688,6 +962,42 @@ function classifyNativeAppType(buf: Buffer): string {
   else if (isGo) tags.push("Go Runtime");
   else if (isRust) tags.push("Rust");
   return tags.length > 0 ? `${base} [${tags.join(", ")}]` : base;
+}
+
+function isNativeDecoyIslandAt(buf: Buffer, off: number): boolean {
+  if (off < 0 || off + 4 > buf.length) return false;
+  const b0 = buf[off]!;
+  const b1 = buf[off + 1]!;
+  const b2 = buf[off + 2]!;
+  const b3 = buf[off + 3]!;
+  return (
+    (b0 === 0xf3 && b1 === 0x0f && b2 === 0x1e && b3 === 0xfa) ||
+    (b0 === 0x55 && b1 === 0x89 && b2 === 0xe5 && b3 === 0x83) ||
+    (b0 === 0x5f && b1 === 0x24 && b2 === 0x03 && b3 === 0xd5)
+  );
+}
+
+function countNativeEnclaveIslands(buf: Buffer): number {
+  let islandBlockEnd = -1;
+  const elfRtti = buf.indexOf(Buffer.from("_ZTS31EnclaveRing0AttestationVerifier", "ascii"));
+  if (elfRtti >= 16 + 64) {
+    islandBlockEnd = elfRtti - 16;
+  } else {
+    const pdbHit = buf.indexOf(Buffer.from("enclave_quorum_", "ascii"));
+    if (pdbHit !== -1) {
+      const rsds = buf.lastIndexOf(Buffer.from("RSDS", "ascii"), pdbHit);
+      if (rsds >= 64 && pdbHit - rsds < 256) islandBlockEnd = rsds;
+    }
+  }
+  if (islandBlockEnd < 64) return 0;
+
+  let count = 0;
+  let cursor = islandBlockEnd - 64;
+  while (cursor >= 0 && count < 128 && isNativeDecoyIslandAt(buf, cursor)) {
+    count += 1;
+    cursor -= 64;
+  }
+  return count;
 }
 
 function inspectNativeBuffer(buf: Buffer, collector: FindingCollector, fileRef: string): void {
@@ -807,6 +1117,19 @@ function inspectNativeBuffer(buf: Buffer, collector: FindingCollector, fileRef: 
         fileRef
       );
     }
+
+    const islands = countNativeEnclaveIslands(buf);
+    if (islands > 0) {
+      if (islands >= 28) {
+        collector.addIntensityVote("bankrupt", 28, `Native .enclave has ${islands} decoy code islands (bankrupt=32)`);
+      } else if (islands >= 20) {
+        collector.addIntensityVote("maximum", 26, `Native .enclave has ${islands} decoy code islands (maximum=24)`);
+      } else if (islands >= 11) {
+        collector.addIntensityVote("balanced", 26, `Native .enclave has ${islands} decoy code islands (balanced=16)`);
+      } else {
+        collector.addIntensityVote("stealth", 26, `Native .enclave has ${islands} decoy code islands (stealth=8)`);
+      }
+    }
   } catch {
     // non-fatal native inspect skip
   }
@@ -833,7 +1156,14 @@ function inspectAsarBuffer(buf: Buffer, collector: FindingCollector, fileRef: st
       }
     }
 
+    let asarShardCount = 0;
     for (const f of unpacked.files) {
+      if (f.relativePath === ".bla-manifest.json" || f.relativePath === "bla-harden-summary.json") {
+        collector.inspectManifestJson(f.content.toString("utf8"), `${fileRef}!${f.relativePath}`);
+      }
+      if (/^(?:enclave\/shards\/|enclave-shards\/)/i.test(f.relativePath)) {
+        asarShardCount += 1;
+      }
       if (
         BLA_META_FILES.has(f.relativePath) ||
         f.relativePath === ".bla/sidecar.v1.json" ||
@@ -875,6 +1205,16 @@ function inspectAsarBuffer(buf: Buffer, collector: FindingCollector, fileRef: st
       } else if (/\.wasm$/i.test(f.relativePath)) {
         inspectWasmBuffer(f.content, collector, fileRef);
       }
+    }
+
+    if (asarShardCount >= 1000) {
+      collector.addIntensityVote("bankrupt", 50, `ASAR header amplification (${asarShardCount} enclave shards)`);
+    } else if (asarShardCount >= 32) {
+      collector.addIntensityVote("maximum", 30, `ASAR enclave shard count (${asarShardCount} shards)`);
+    } else if (asarShardCount >= 6) {
+      collector.addIntensityVote("balanced", 24, `ASAR enclave shard count (${asarShardCount} shards)`);
+    } else if (asarShardCount >= 1) {
+      collector.addIntensityVote("stealth", 24, `ASAR enclave shard count (${asarShardCount} shards)`);
     }
   } catch {
     // non-fatal ASAR unpack skip
@@ -1039,6 +1379,24 @@ function inspectSingleFormat(
             fileRef
           );
         }
+
+        const chaffTupleCount = d.chaffTupleCount ?? 0;
+        const canaryTupleCount = d.canaryTupleCount ?? 0;
+        const pyDecoys = d.decoyFunctions ?? 0;
+        if (chaffTupleCount >= 13 || canaryTupleCount >= 7) {
+          collector.addIntensityVote("bankrupt", 28, `Python chaff/canary tables (${chaffTupleCount} chaff, ${canaryTupleCount} canaries)`);
+        } else if (chaffTupleCount >= 9 || canaryTupleCount >= 5) {
+          collector.addIntensityVote("maximum", 26, `Python chaff/canary tables (${chaffTupleCount} chaff, ${canaryTupleCount} canaries)`);
+        } else if (chaffTupleCount >= 5 || canaryTupleCount >= 3 || (pyDecoys >= 8 && pyDecoys <= 13)) {
+          collector.addIntensityVote("balanced", 24, `Python chaff/tarpit profile (${chaffTupleCount} chaff, ${pyDecoys} decoy fns)`);
+        } else if ((chaffTupleCount >= 1 && chaffTupleCount <= 4) || (pyDecoys >= 1 && pyDecoys <= 7)) {
+          collector.addIntensityVote("stealth", 24, `Python chaff/tarpit profile (${chaffTupleCount} chaff, ${pyDecoys} decoy fns)`);
+        }
+        if (d.decoderFunctionRemoved || (d.stringsDecoded ?? 0) > 0) {
+          collector.addIntensityRangeVote(["maximum", "bankrupt"], 14, "Python encrypted string decoder active (maximum+)");
+        } else if ((d.builtinsAliasesStripped?.length ?? 0) > 0 || pyDecoys > 0) {
+          collector.addIntensityRangeVote(["stealth", "balanced"], 10, "Python omits encrypted string decoder (stealth/balanced)");
+        }
       } catch {
         // non-fatal python skip
       }
@@ -1095,7 +1453,38 @@ function inspectSingleFormat(
         const rows = db
           .prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
           .all() as Array<{ type: string; name: string; sql: string | null }>;
+        const tableNames = new Set(rows.filter((r) => r.type === "table").map((r) => r.name));
+        const readCount = (tbl: string): number | null => {
+          if (!tableNames.has(tbl)) return null;
+          try {
+            const res = db.prepare(`SELECT COUNT(*) AS cnt FROM "${tbl}"`).get() as { cnt?: number } | undefined;
+            return typeof res?.cnt === "number" ? res.cnt : null;
+          } catch {
+            return null;
+          }
+        };
+        const canaryCnt = readCount("canary_transport_redaction") ?? readCount("system_diagnostic_log");
+        const keyRows = readCount("keyHierarchy");
         db.close();
+        if (canaryCnt !== null && canaryCnt > 0) {
+          if (canaryCnt >= 7) {
+            collector.addIntensityVote("bankrupt", 28, `SQLite canary/diagnostic table has ${canaryCnt} rows (bankrupt=8)`);
+          } else if (canaryCnt >= 5) {
+            collector.addIntensityVote("maximum", 28, `SQLite canary/diagnostic table has ${canaryCnt} rows (maximum=6)`);
+          } else if (canaryCnt >= 3) {
+            collector.addIntensityVote("balanced", 26, `SQLite canary/diagnostic table has ${canaryCnt} rows (balanced=4)`);
+          } else {
+            collector.addIntensityVote("stealth", 26, `SQLite canary/diagnostic table has ${canaryCnt} rows (stealth=2)`);
+          }
+        } else if (keyRows !== null && keyRows > 0) {
+          if (keyRows >= 12) {
+            collector.addIntensityRangeVote(["maximum", "bankrupt"], 18, `SQLite keyHierarchy has ${keyRows} rows (maximum/bankrupt=16)`);
+          } else if (keyRows >= 6) {
+            collector.addIntensityVote("balanced", 22, `SQLite keyHierarchy has ${keyRows} rows (balanced=8)`);
+          } else {
+            collector.addIntensityVote("stealth", 22, `SQLite keyHierarchy has ${keyRows} rows (stealth=4)`);
+          }
+        }
         for (const r of rows) {
           const sql = String(r.sql ?? "");
           const isHoneyTbl = r.type === "table" && BLA_SQLITE_HONEY_TABLES.has(r.name);
@@ -1322,6 +1711,11 @@ function inspectSingleFormat(
             },
             fileRef
           );
+          if (res.stats.paddingTrimmed >= 1024 * 1024) {
+            collector.addIntensityVote("bankrupt", 32, `EVM padding bloat (${res.stats.paddingTrimmed} bytes)`);
+          } else if (res.stats.paddingTrimmed >= 16 * 1024) {
+            collector.addIntensityVote("maximum", 26, `EVM padding bloat (${res.stats.paddingTrimmed} bytes)`);
+          }
         }
       } catch {
         // ignore
@@ -1331,17 +1725,24 @@ function inspectSingleFormat(
     case "pcap-capture": {
       try {
         const res = unblaPcap(buf);
-        if ((res.stats.removedDecoys ?? 0) > 0 || (res.stats.removedFlood ?? 0) > 0) {
+        const decoys = res.stats.removedDecoys ?? 0;
+        const flood = res.stats.removedFlood ?? 0;
+        if (decoys > 0 || flood > 0) {
           collector.add(
             {
               id: "pcap-decoys",
               category: "Network/PCAP",
               label: "Injected [BLA-PCAP-SHIELD] decoy frames & DNS answer flood traps",
               strength: "high",
-              count: (res.stats.removedDecoys ?? 0) + (res.stats.removedFlood ?? 0),
+              count: decoys + flood,
             },
             fileRef
           );
+          if (decoys >= 60 || flood >= 120) {
+            collector.addIntensityVote("bankrupt", 32, `PCAP flood saturation (${decoys} decoys, ${flood} flood frames)`);
+          } else if (decoys >= 16 || flood >= 32) {
+            collector.addIntensityVote("maximum", 26, `PCAP decoy volume (${decoys} decoys, ${flood} flood frames)`);
+          }
         }
       } catch {
         // ignore
@@ -1362,6 +1763,14 @@ function inspectSingleFormat(
             },
             fileRef
           );
+          const kernelMatches = text.match(/\.entry\s+bla_tarpit_kernel_/g)?.length ?? 0;
+          if (kernelMatches >= 80) {
+            collector.addIntensityVote("bankrupt", 32, `PTX injected ${kernelMatches} tarpit kernels (bankrupt=128)`);
+          } else if (kernelMatches >= 32) {
+            collector.addIntensityVote("maximum", 26, `PTX injected ${kernelMatches} tarpit kernels (maximum=48)`);
+          } else if (kernelMatches > 0) {
+            collector.addIntensityRangeVote(["stealth", "balanced"], 16, `PTX injected ${kernelMatches} tarpit kernels (stealth/balanced=16)`);
+          }
         }
       } catch {
         // ignore
@@ -1462,12 +1871,14 @@ function finalizeReport(
   const hasHigh = activeSignals.some((h) => h.strength === "high") || collector.companions.size > 0;
   const detected = activeSignals.length > 0 || collector.companions.size > 0;
   const confidence = !detected ? "none" : hasHigh ? "high" : "medium";
+  const intensity = collector.estimateIntensity(detected);
 
   return {
     target,
     kind,
     detected,
     confidence,
+    intensity,
     appType,
     formats: formatCounts,
     hardening,
@@ -1508,6 +1919,9 @@ export function detectBlaFile(filePath: string, buf: Buffer = fs.readFileSync(fi
   let appType: string;
   if (BLA_META_FILES.has(base)) {
     collector.addCompanion(base);
+    if (base === ".bla-manifest.json" || base === "bla-harden-summary.json") {
+      collector.inspectManifestJson(buf.toString("utf8"), base);
+    }
     collector.add(
       {
         id: "bla-companion-meta",
@@ -1634,6 +2048,9 @@ export function detectBlaDirectory(dirPath: string, options: DetectOptions = {})
       base.endsWith(".bunfs-snapshot") ||
       /^(?:enclave\/(?:hardware-tee-bridge\.js|shards\/)|enclave-shards\/|assets\/(?:bla-shield|enclave)\/)/i.test(rel)
     ) {
+      if (base === ".bla-manifest.json" || base === "bla-harden-summary.json") {
+        collector.inspectManifestJson(buf.toString("utf8"), rel);
+      }
       collector.addCompanion(rel);
       collector.add(
         {
@@ -1710,9 +2127,13 @@ export function formatDetectionReportText(report: BlaDetectionReport): string {
   const fmtStr = Object.entries(report.formats)
     .map(([k, v]) => `${k} (${v})`)
     .join(", ");
+  const intensityStr = report.detected
+    ? `${report.intensity.level} (confidence: ${report.intensity.confidence}${report.intensity.basis.length > 0 ? `; ${report.intensity.basis.slice(0, 2).join(" | ")}` : ""})`
+    : "none";
 
   lines.push(`Target: ${report.target}`);
   lines.push(`Status: ${status}`);
+  lines.push(`Intensity: ${intensityStr}`);
   lines.push(`App Type: ${report.appType}`);
   lines.push(`Format(s): ${fmtStr || "unknown"}`);
   lines.push(`Files Scanned: ${report.summary.filesScanned} (${report.summary.blaAffectedFiles} BLA-affected)`);

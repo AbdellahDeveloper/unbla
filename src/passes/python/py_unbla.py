@@ -247,6 +247,8 @@ def recover_py(source: str) -> dict:
     sidecar_fn_names: set[str] = set()
     strings_decoded = 0
     woven_stmts_removed = 0
+    chaff_tuple_count = 0
+    canary_tuple_count = 0
 
     # Pass 1: Identify builtins alias, self-seal / tarpit / slot / manifest / deception globals
     for stmt in body:
@@ -286,6 +288,11 @@ def recover_py(source: str) -> dict:
                     manifest_names.add(tname)
                     deception_names.add(tname)
                     bla_names.add(tname)
+                    if isinstance(val, (ast.Tuple, ast.List)):
+                        if _is_bla_chaff_or_deception_expr(val):
+                            chaff_tuple_count = max(chaff_tuple_count, len(val.elts))
+                        elif tname.endswith(("_CANARY_TOKENS", "_SYSTEM_DIAGNOSTICS")):
+                            canary_tuple_count = max(canary_tuple_count, len(val.elts))
                 elif isinstance(val, ast.Constant) and isinstance(val.value, int):
                     pure_const_env[tname] = val.value
                 elif _is_pure_literal_or_arith(val, set(pure_const_env.keys())):
@@ -587,6 +594,8 @@ def recover_py(source: str) -> dict:
             "decoderFunctionRemoved": decoder_fn_node.name if decoder_fn_node else None,
             "sidecarHooks": sidecar_hook_count,
             "chaffMarkerHits": chaff_marker_count,
+            "chaffTupleCount": chaff_tuple_count,
+            "canaryTupleCount": canary_tuple_count,
             "decoyFunctions": len(decoy_fn_names),
             "deceptionVars": len(deception_names),
             "selfSealChecks": 1 if has_self_seal else 0,
@@ -607,6 +616,8 @@ def inspect_py(source: str) -> dict:
                 "decoderFunctionRemoved": None,
                 "sidecarHooks": 0,
                 "chaffMarkerHits": sum(1 for m in _BLA_CHAFF_MARKERS if m in source),
+                "chaffTupleCount": 0,
+                "canaryTupleCount": 0,
                 "decoyFunctions": 0,
                 "deceptionVars": 0,
                 "selfSealChecks": 0,

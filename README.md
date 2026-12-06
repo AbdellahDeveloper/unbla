@@ -76,21 +76,24 @@ Example output on CrackMe v9 (`local-cli-test/crackme-bench/v9-hardened`):
 ```text
 Target: ...\local-cli-test\crackme-bench\v9-hardened
 Status: BLA-ED (confidence: high)
+Intensity: bankrupt (confidence: high; WASM interface exhaustion (250 decoy export(s), max name 12024B) | JS shadowHeap has 64 slots (bankrupt=64))
 App Type: Polyglot Node.js/JS + WebAssembly + Python + HTML Application
 Format(s): wasm (1), js (1), html-bundle (1), python (1), json (1)
 Files Scanned: 5 (5 BLA-affected)
 
 Detected Scrambles & Hardening:
-- [WASM] Enclave / sidecar / honey custom sections (name, bla.enclave.manifest, enclave.attestation.0, enclave.attestation.1, enclave.attestation.2, bla.canary.credentials)
+- [WASM] Enclave / sidecar / honey custom sections (name, bla.enclave.manifest, enclave.attestation.0, enclave.attestation.1, enc...)
 - [WASM] Enclave decoy export alias flood (enclave_export_* / canary_export_*) (x250)
 - [WASM] Obfuscated WASM export names (ops_<4hex>_*) (x9)
 - [JS] Sidecar integrity verification preamble
 - [JS] Inline structural honey sourceMappingURL payload
+- [JS] Cognitive armor / synthetic decoy comments (x2)
 - [JS] Runtime control-flow harness & state ring guards (shadow-heap, containment-corpus, entropy-runtime-seed, slot-steppers)
 - [JS] Self-seal / anti-debug / inspector integrity check (x2)
-- [JS] Frame-seed / runtime-epoch opaque predicates & dead branches
-- [JS] Encrypted / nibble / XOR encoded string decoders
-- [JS] One-way PRNG symbol/identifier scrambling
+- [JS] Decoy manifests, telemetry logs & canary honeypot probes (132 hits across 2 files)
+- [JS] Frame-seed / runtime-epoch opaque predicates & dead branches (12 frame-seed binding(s), 0 opaque branch(es))
+- [JS] Encrypted / nibble / XOR encoded string decoders (3 hits across 2 files)
+- [JS] One-way PRNG symbol/identifier scrambling (115 hits across 2 files)
 - [Python] Honey chaff diagnostic templates & canary constants (x23)
 - [Python] AST-woven slot mutations, opaque predicates & tarpit decoys (63 woven stmt(s), 20 decoy fn(s))
 - [Companion] BLA sidecar/runtime seal metadata (seal.json) (bla-crackme-v9-runtime-seal/v1)

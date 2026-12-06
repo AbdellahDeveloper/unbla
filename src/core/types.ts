@@ -270,6 +270,8 @@ export interface PythonDiagnostics {
   readonly decoderFunctionRemoved?: string | null;
   readonly sidecarHooks?: number;
   readonly chaffMarkerHits?: number;
+  readonly chaffTupleCount?: number;
+  readonly canaryTupleCount?: number;
   readonly decoyFunctions?: number;
   readonly deceptionVars?: number;
   readonly selfSealChecks?: number;
@@ -348,6 +350,14 @@ export interface BufferPassResult<TStats extends Record<string, unknown> = Recor
 
 export type FindingStrength = "high" | "medium" | "info";
 export type DetectionConfidence = "high" | "medium" | "none";
+export type BlaIntensityLevel = "stealth" | "balanced" | "maximum" | "bankrupt" | "unknown" | "none";
+export type BlaIntensityConfidence = "exact" | "high" | "medium" | "low" | "none";
+
+export interface BlaIntensityEstimate {
+  readonly level: BlaIntensityLevel;
+  readonly confidence: BlaIntensityConfidence;
+  readonly basis: readonly string[];
+}
 
 export interface HardeningFindingInput {
   readonly id: string;
@@ -373,6 +383,7 @@ export interface BlaDetectionReport {
   readonly kind: "file" | "directory";
   readonly detected: boolean;
   readonly confidence: DetectionConfidence;
+  readonly intensity: BlaIntensityEstimate;
   readonly appType: string;
   readonly formats: Record<string, number>;
   readonly hardening: HardeningFinding[];
