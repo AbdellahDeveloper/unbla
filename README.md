@@ -81,17 +81,17 @@ npm run build
 Scan any binary, container, script, or project directory without writing files:
 
 ```bash
-# Human-readable triage report
-node dist/cli.js <target-file-or-dir> --detect
+# Human-readable triage report (or `unbla ...` if installed globally)
+npx unbla <target-file-or-dir> --detect
 
 # Structured JSON report (with optional directory globs excluded)
-node dist/cli.js <target-dir> --detect --json --exclude "dist-vendor/**"
+npx unbla <target-dir> --detect --json --exclude "dist-vendor/**"
 ```
 
-Example output on CrackMe v9 (`local-cli-test/crackme-bench/v9-hardened`):
+Example output on a polyglot CrackMe v9 bundle (`crackme-v9-hardened`):
 
 ```text
-Target: ...\local-cli-test\crackme-bench\v9-hardened
+Target: ...\crackme-v9-hardened
 Status: BLA-ED (confidence: high)
 Intensity: bankrupt (confidence: high; WASM interface exhaustion (250 decoy export(s), max name 12024B) | JS shadowHeap has 64 slots (bankrupt=64))
 App Type: Polyglot Node.js/JS + WebAssembly + Python + HTML Application
@@ -120,13 +120,13 @@ Detected Scrambles & Hardening:
 
 ```bash
 # Recover a single JS/TS/WASM/Python/Native/ASAR/SQLite/APK artifact
-node dist/cli.js app.asar -o app.clean.asar --polish
+npx unbla app.asar -o app.clean.asar --polish
 
 # Recover an entire project directory (threads WASM export hints from JS glue automatically)
-node dist/cli.js ./hardened-project -o ./recovered-project --polish --preserve-self-hashes
+npx unbla ./hardened-project -o ./recovered-project --polish --preserve-self-hashes
 
 # Strip compile-time bla_shield.{h,rs,go} overflow headers and write a SHA-256 manifest
-node dist/cli.js ./hardened-project -o ./recovered-project --prune-headers --hash-manifest ./manifest.json
+npx unbla ./hardened-project -o ./recovered-project --prune-headers --hash-manifest ./manifest.json
 ```
 
 ---
@@ -224,7 +224,7 @@ Usage: unbla <input-file-or-dir> [-o <output-path>] [--detect] [--json]
 
 ## Verified Test and CrackMe Results
 
-All metrics below come directly from post-edit execution of `npm test`, `local-cli-test/try-cli.mjs`, and `local-cli-test/crackme-bench/test-crackmes.mjs`:
+All metrics below come directly from post-edit execution of `npm test` and our local CLI & CrackMe arena verification suites:
 
 ### Core & Extended Fixture Suites (`npm test`)
 
@@ -237,9 +237,9 @@ All metrics below come directly from post-edit execution of `npm test`, `local-c
 | **Python (`.py` & `.pyc`)** | `engine.py` (`Py-2-ast-dataflow`): `52,123 B -> 1,245 B` (`stringsDecoded: 21`, `wovenStatementsRemoved: 63`, `execOk: true`); `engine.cpython-313.pyc`: `9,616 B -> 2,024 B` (`execMatchesOrig: true`); `pyc-312`: `12,423 B -> 2,024 B` (`removedDecoyCodeObjects: 22`) |
 | **Native (PE / ELF32 / ELF64 / Mach-O)** | `go-cli.exe`: `2,487,808 B -> 2,341,376 B` (`exactByteSha256MatchOrig: true`, `execMatchesOrig: true`); `synth-etdyn.so`: `150,432 B -> 592 B` (`validateElf64LayoutOk: true`); `synth-macho`: `1,172,024 B -> 256 B` (`exactShaMatch: true`) |
 | **SQLite / Safetensors / GGUF** | Hardened DB eval-trap triggered as expected (`trapTriggeredOnHardened: true`), recovered DB `65,536 B -> 20,480 B` (`integrityCheck: "ok"`); Safetensors & GGUF matched baseline SHA-256 (`exactWholeFileShaMatchOrig: true`) |
-| **APK / DEX / IL2CPP / Extended Formats** | Exact SHA-256 recovery verified on `classes.dex`, `global-metadata.dat`, `app.apk`, `app-clr.exe`, `synth-macho`, `Sample.class`, `sample.beam`, `contract.evm`, `capture.pcap`, `kernel.ptx`, `firmware.uf2`; `cleanOk: true` across all 14 extended formats + `--detect` and 29 CLI cases in `try-cli.mjs` |
+| **APK / DEX / IL2CPP / Extended Formats** | Exact SHA-256 recovery verified on `classes.dex`, `global-metadata.dat`, `app.apk`, `app-clr.exe`, `synth-macho`, `Sample.class`, `sample.beam`, `contract.evm`, `capture.pcap`, `kernel.ptx`, `firmware.uf2`; `cleanOk: true` across all 14 extended formats + `--detect` and 29 CLI integration cases |
 
-### CrackMe Arena Benchmark (`node local-cli-test/crackme-bench/test-crackmes.mjs`)
+### CrackMe Arena Benchmark
 
 | CrackMe | Before | After `unbla --polish` | Key Recovered Artifacts & Parity |
 | :--- | ---: | ---: | :--- |
@@ -267,4 +267,4 @@ All metrics below come directly from post-edit execution of `npm test`, `local-c
 - Contribution Guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Legal & Technical Disclaimer: [DISCLAIMER.md](DISCLAIMER.md)
 - Security & Parser Threat Model: [SECURITY.md](SECURITY.md)
-- CI Pipeline: [.github/workflows/ci.yml](.github/workflows/ci.yml)
+- CI & Publish Workflows: [.github/workflows/ci.yml](.github/workflows/ci.yml) · [.github/workflows/publish.yml](.github/workflows/publish.yml)

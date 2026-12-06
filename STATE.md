@@ -7,15 +7,15 @@
 
 ```bash
 # Detect whether an artifact or project directory is BLA-hardened (read-only)
-node dist/cli.js <target> --detect
+npx unbla <target> --detect
 
 # Recover a single file or entire project directory
-node dist/cli.js <input-file-or-dir> -o <output-path> --polish
+npx unbla <input-file-or-dir> -o <output-path> --polish
 ```
 
 ## Format Coverage & Verification Status
 
-All formats below are implemented across `src/core/` and `src/passes/*/` and covered in `tests/run-all.mjs`, `tests/apply-and-run-extended.mjs`, and `local-cli-test/try-cli.mjs`:
+All formats below are implemented across `src/core/` and `src/passes/*/` and covered in `tests/run-all.mjs`, `tests/apply-and-run-extended.mjs`, and the CLI end-to-end integration suite:
 
 | Format | Inverse Pass Module | Primary Mechanisms Reversed | Verified Evidence |
 | :--- | :--- | :--- | :--- |
@@ -30,9 +30,9 @@ All formats below are implemented across `src/core/` and `src/passes/*/` and cov
 | Android APK & DEX | `src/passes/containers/` | Prunes decoy assets/JNI `.so`/multidex decoys; strips `[BLA-DEX-SHIELD-V1]` trailers & `bla.sidecar.v1=` sort-last string-pool entries with SHA-1/Adler32 rebuild | `classes.dex` (`16,804 B -> 140 B`), `app.apk` (`3,784,342 B -> 498 B`), exact SHA-256 match |
 | IL2CPP / Apple Plist | `src/passes/containers/containers.ts` | Strips `[BLA-IL2CPP-SHIELD]` trailer; cleans BLA XML (`UTF-8`/`UTF-16`) & binary (`bplist00`/`bplist01`) plist keys | `global-metadata.dat` exact SHA-256 match; `Info.bplist` & `Info.xml.plist` `cleanOk: true` |
 | Secondary Formats (`.NET`, JVM, BEAM, EVM, PCAP/PCAPNG, PTX, UF2) | `src/passes/bytecode-and-media/bytecode-and-media.ts` | Strips P/Invoke trailers, JVM tail CP/`BlaEnclaveDelegation`, BEAM canary atoms/chunks, EVM CBOR + padding, PCAP DNS floods, PTX tarpit kernels, UF2 decoy blocks | `exactShaMatch: true` across `.NET`, JVM `.class`, `.beam`, `.evm`, `.pcap`, `.ptx`, `.uf2` |
-| Directory Orchestrator & `--detect` | `src/passes/project/directory.ts`, `src/core/bla-detector.ts` | Recursive workspace cleaning, `--prune-headers`, `--exclude`, `--preserve-self-hashes`, `--hash-manifest`, read-only `--detect` triage | `apply-and-run-extended.mjs`, `try-cli.mjs` (all 29 format cases + `--detect`), `test-crackmes.mjs` pass |
+| Directory Orchestrator & `--detect` | `src/passes/project/directory.ts`, `src/core/bla-detector.ts` | Recursive workspace cleaning, `--prune-headers`, `--exclude`, `--preserve-self-hashes`, `--hash-manifest`, read-only `--detect` triage & intensity estimation | `apply-and-run-extended.mjs`, 29 CLI format cases + `--detect` tiers, and CrackMe v6/v7/v9 pass |
 
-## CrackMe Benchmark Snapshot (`local-cli-test/crackme-bench/test-crackmes.mjs`)
+## CrackMe Benchmark Snapshot
 
 | Target | Before (Total Bytes) | After `--polish` (Total Bytes) | Verification Summary |
 | :--- | ---: | ---: | :--- |

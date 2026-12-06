@@ -38,8 +38,6 @@ This repository contains **UNBLA (`unbla`)**, an open-source static detection, d
     - `directory.ts`: Multi-pass project walker (`unblaDirectory`) pruning companions/shards/headers, threading WASM export hints from recovered JS, executing format-matched passes, applying `--preserve-self-hashes`, and emitting optional `--hash-manifest`.
 - `tests/`:
   - `build-fixtures.mjs`, `apply-bla.mjs`, `run-all.mjs`, `apply-and-run-extended.mjs`.
-- `local-cli-test/`:
-  - `try-cli.mjs` (end-to-end CLI suite including `--detect`), `crackme-bench/test-crackmes.mjs` (CrackMe v6/v7/v9), `electron-bench/prepare-asars.mjs`.
 
 ## Build & Test Commands
 
@@ -48,13 +46,11 @@ npm install
 npm run typecheck
 npm run build
 npm test
-node local-cli-test/try-cli.mjs
-node local-cli-test/crackme-bench/test-crackmes.mjs
 ```
 
 ## Contracts Worth Keeping
 
-1. **Sequential test runs**: Never run `npm test`, `try-cli.mjs`, and `test-crackmes.mjs` concurrently — they write to `tests/work/` and `local-cli-test/`.
+1. **Sequential test runs**: Never run multiple test/benchmark scripts against shared `tests/work/` concurrently.
 2. **Pure AST / Python inspection sandboxing**: Keep `evalAstPure`, `HybridVmEvaluator`, and `py_unbla.py` `SAFE_DECODER_BUILTINS` strictly free of ambient filesystem or process access when folding obfuscated expressions.
 3. **Detector precision**: `--detect` must stay read-only (`{ readOnly: true }` for SQLite, in-memory parsing for archives/binaries) and distinguish clean camelCase user code from BLA PRNG identifier patterns.
 4. **Document gaps honestly**: Cryptographic KDFs backed by external secrets or one-way hashed identifiers remain irreversible; never claim key recovery where only decoy stripping occurred.

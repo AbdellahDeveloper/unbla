@@ -63,6 +63,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepare": "npm run build",
+    "prepack": "node scripts/npm-readme.mjs --prepare",
+    "postpack": "node scripts/npm-readme.mjs --restore",
     "prepublishOnly": "npm run typecheck && npm run build",
     "test": "npm run build && node tests/run-all.mjs && node tests/apply-and-run-extended.mjs"
   },
