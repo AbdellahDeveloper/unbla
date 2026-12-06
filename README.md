@@ -53,6 +53,23 @@ Applies semantic AST/VM folding (`JS-2`/`JS-3`), symbolic WASM dead-block prunin
 
 Requires Node.js `^22.23.4` or `>=24.0.0` (for native `node:sqlite`) and Python `3.12`/`3.13` (for `.py`/`.pyc` passes).
 
+### Instant CLI Usage (`npx`)
+
+```bash
+# Run directly from npm (once published)
+npx unbla <target-file-or-dir> --detect
+npx unbla <input-file-or-dir> -o <output-path> --polish
+
+# Or run directly from GitHub without installing globally
+npx github:AbdellahDeveloper/unbla <target-file-or-dir> --detect
+
+# Or install globally
+npm install -g unbla
+unbla <target-file-or-dir> --detect
+```
+
+### Build From Source
+
 ```bash
 npm install
 npm run typecheck

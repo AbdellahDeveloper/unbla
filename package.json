@@ -1,8 +1,41 @@
 {
   "name": "unbla",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
+  "description": "UNBLA — Open-source static de-hardening, detection & recovery toolkit reversing BLA (Blind LLM Agents) shields across JS/TS, HTML, Electron ASAR & V1 Fuses, WASM, Python (.py/.pyc), Native Binaries (PE/ELF/Mach-O/Bun), SQLite, GGUF/Safetensors & Android APK/DEX.",
+  "license": "MIT",
+  "author": "Abdellah Elidrissi",
+  "homepage": "https://github.com/AbdellahDeveloper/unbla#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AbdellahDeveloper/unbla.git"
+  },
+  "bugs": {
+    "url": "https://github.com/AbdellahDeveloper/unbla/issues"
+  },
+  "keywords": [
+    "unbla",
+    "bla",
+    "blind-llm-agents",
+    "reverse-engineering",
+    "deobfuscation",
+    "deobfuscator",
+    "static-analysis",
+    "binary-analysis",
+    "ast-transformation",
+    "javascript",
+    "typescript",
+    "electron",
+    "asar",
+    "webassembly",
+    "python",
+    "sqlite",
+    "android-dex",
+    "gguf",
+    "safetensors",
+    "llm-security",
+    "security-tools"
+  ],
   "bin": {
     "unbla": "./dist/cli.js"
   },
@@ -14,13 +47,23 @@
       "default": "./dist/index.js"
     }
   },
+  "files": [
+    "dist",
+    "scripts/copy-assets.mjs",
+    "README.md",
+    "LICENSE",
+    "DISCLAIMER.md",
+    "SECURITY.md",
+    "STATE.md"
+  ],
   "engines": {
     "node": "^22.23.4 || >=24.0.0"
   },
-  "description": "UNBLA — Open-source static de-hardening, detection & recovery toolkit reversing BLA (Blind LLM Agents) shields across JS/TS, HTML, Electron ASAR & V1 Fuses, WASM, Python (.py/.pyc), Native Binaries (PE/ELF/Mach-O/Bun), SQLite, GGUF/Safetensors & Android APK/DEX.",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm run build",
     "test": "npm run build && node tests/run-all.mjs && node tests/apply-and-run-extended.mjs"
   },
   "dependencies": {
